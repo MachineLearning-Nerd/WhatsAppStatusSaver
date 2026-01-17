@@ -196,6 +196,9 @@ class StatusRepository {
   }
 
   /// Save status to app's StatusSaver directory
+  /// Returns the path if saved successfully
+  /// Returns 'ALREADY_SAVED' constant if file already exists
+  /// Returns null if save failed
   Future<String?> saveStatus(StatusItem status) async {
     Directory? saveDir;
 
@@ -205,6 +208,13 @@ class StatusRepository {
       if (saveDir == null) {
         debugPrint('❌ Could not create save directory');
         return null;
+      }
+
+      // Check if file is already saved (by filename + file size for accuracy)
+      final existingPath = await _isAlreadySaved(status, saveDir);
+      if (existingPath != null) {
+        debugPrint('ℹ️  Status already saved: ${path.basename(existingPath)}');
+        return 'ALREADY_SAVED:$existingPath';
       }
 
       // Generate unique filename to avoid overwrites
@@ -228,6 +238,62 @@ class StatusRepository {
       debugPrint('   Save directory was: ${saveDir?.path}');
       return null;
     }
+  }
+
+  /// Check if status is already saved in the save directory
+  /// Returns the existing file path if found, null otherwise
+  /// Uses filename + file size comparison for accuracy
+  Future<String?> _isAlreadySaved(StatusItem status, Directory saveDir) async {
+    try {
+      final sourceFile = File(status.path);
+      if (!await sourceFile.exists()) return null;
+
+      final sourceSize = await sourceFile.length();
+
+      // List all files in save directory
+      final entities = await saveDir.list().toList();
+
+      for (final entity in entities) {
+        if (entity is! File) continue;
+
+        final existingFile = entity;
+        final existingFileName = path.basename(existingFile.path);
+
+        // Check 1: Same base filename (ignoring timestamp suffix)
+        // Both "IMG.jpg" and "IMG_1234567890.jpg" will match
+        if (_isSameBaseFile(status.fileName, existingFileName)) {
+          // Check 2: Verify file size to confirm it's the same content
+          final existingSize = await existingFile.length();
+          if (sourceSize == existingSize) {
+            debugPrint('🔍 Found duplicate: $existingFileName (size: $sourceSize bytes)');
+            return existingFile.path;
+          } else {
+            debugPrint('⚠️  Same filename but different size: $existingFileName');
+          }
+        }
+      }
+
+      return null;
+    } catch (e) {
+      debugPrint('Error checking if already saved: $e');
+      return null;
+    }
+  }
+
+  /// Check if two filenames refer to the same base file
+  /// Ignores the timestamp suffix added by generateUniqueFileName()
+  /// Example: "IMG.jpg" == "IMG_1234567890123.jpg"
+  bool _isSameBaseFile(String file1, String file2) {
+    // Remove timestamp suffix pattern (_{10-13 digits}) for comparison
+    // The timestamp can be 10-13 digits (seconds or milliseconds since epoch)
+    final base1 = file1.replaceAll(RegExp(r'_\d{10,13}\.'), '.');
+    final base2 = file2.replaceAll(RegExp(r'_\d{10,13}\.'), '.');
+
+    // Also handle case where one has extension and other doesn't
+    final name1 = path.basenameWithoutExtension(base1);
+    final name2 = path.basenameWithoutExtension(base2);
+
+    return name1 == name2;
   }
 
   /// Register saved file with MediaStore so it appears in gallery apps

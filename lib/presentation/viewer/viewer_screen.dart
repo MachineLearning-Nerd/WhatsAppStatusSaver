@@ -178,12 +178,42 @@ class _ViewerScreenState extends State<ViewerScreen> {
 
     if (!context.mounted) return;
 
-    if (savedPath != null) {
-      // Show success message with view action
+    if (savedPath == null) {
+      // Show detailed error message
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Failed to save status. Please check storage permissions.'),
+          backgroundColor: AppColors.errorColor,
+          duration: Duration(seconds: 4),
+          showCloseIcon: true,
+        ),
+      );
+    } else if (savedPath.startsWith('ALREADY_SAVED:')) {
+      // File already saved - extract the existing path
+      final existingPath = savedPath.replaceFirst('ALREADY_SAVED:', '');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Already saved: ${path.basename(existingPath)}'),
+          backgroundColor: Colors.orange,
+          duration: const Duration(seconds: 5),
+          showCloseIcon: true,
+          action: SnackBarAction(
+            label: 'VIEW',
+            textColor: Colors.white,
+            onPressed: () {
+              OpenFile.open(existingPath);
+            },
+          ),
+        ),
+      );
+    } else {
+      // Successfully saved
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Saved to: ${path.basename(savedPath)}'),
           backgroundColor: AppColors.successColor,
+          duration: const Duration(seconds: 4),
+          showCloseIcon: true,
           action: SnackBarAction(
             label: 'VIEW',
             textColor: Colors.white,
@@ -192,15 +222,6 @@ class _ViewerScreenState extends State<ViewerScreen> {
               OpenFile.open(savedPath);
             },
           ),
-        ),
-      );
-    } else {
-      // Show detailed error message
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Failed to save status. Please check storage permissions.'),
-          backgroundColor: AppColors.errorColor,
-          duration: Duration(seconds: 3),
         ),
       );
     }
