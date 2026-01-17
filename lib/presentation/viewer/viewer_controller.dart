@@ -1,0 +1,147 @@
+import 'dart:io';
+import 'package:flutter/foundation.dart';
+import 'package:video_player/video_player.dart';
+import 'package:whatsapp_status_saver/data/models/status_item.dart';
+import 'package:whatsapp_status_saver/data/repositories/status_repository.dart';
+
+/// Controller for viewer screen state management
+class ViewerController extends ChangeNotifier {
+  final StatusRepository _repository = StatusRepository();
+
+  StatusItem _currentStatus;
+  VideoPlayerController? _videoController;
+  bool _isInitialized = false;
+  bool _isPlaying = false;
+  bool _isSaving = false;
+
+  ViewerController({
+    required StatusItem currentStatus,
+  }) : _currentStatus = currentStatus;
+
+  /// Get current status
+  StatusItem get currentStatus => _currentStatus;
+
+  /// Get video controller if status is video
+  VideoPlayerController? get videoController => _videoController;
+
+  /// Check if video player is initialized
+  bool get isInitialized => _isInitialized;
+
+  /// Check if video is playing
+  bool get isPlaying => _isPlaying;
+
+  /// Check if currently saving
+  bool get isSaving => _isSaving;
+
+  /// Check if status is video
+  bool get isVideo => _currentStatus.isVideo;
+
+  /// Initialize controller
+  Future<void> initialize() async {
+    if (_currentStatus.isVideo) {
+      await _initializeVideo();
+    } else {
+      _isInitialized = true;
+      notifyListeners();
+    }
+  }
+
+  /// Initialize video player
+  Future<void> _initializeVideo() async {
+    try {
+      _videoController = VideoPlayerController.file(
+        File(_currentStatus.path),
+      );
+
+      await _videoController!.initialize();
+      _isInitialized = true;
+
+      // Add listener to track play state
+      _videoController!.addListener(_onVideoStateChanged);
+
+      // Auto-play video on initialization
+      _videoController!.play();
+      _isPlaying = true;
+
+      notifyListeners();
+    } catch (e) {
+      debugPrint('Error initializing video: $e');
+      _isInitialized = true; // Still mark as initialized to show error
+      notifyListeners();
+    }
+  }
+
+  /// Handle video state changes
+  void _onVideoStateChanged() {
+    if (_videoController == null) return;
+
+    final wasPlaying = _isPlaying;
+    _isPlaying = _videoController!.value.isPlaying;
+
+    if (wasPlaying != _isPlaying) {
+      notifyListeners();
+    }
+  }
+
+  /// Toggle video play/pause
+  void togglePlayPause() {
+    if (_videoController == null) return;
+
+    if (_isPlaying) {
+      _videoController!.pause();
+    } else {
+      _videoController!.play();
+    }
+  }
+
+  /// Update current status
+  void updateStatus(StatusItem newStatus) {
+    if (_currentStatus == newStatus) return;
+
+    // Dispose old video controller
+    _videoController?.removeListener(_onVideoStateChanged);
+    _videoController?.dispose();
+    _videoController = null;
+
+    _currentStatus = newStatus;
+    _isInitialized = false;
+    _isPlaying = false;
+
+    notifyListeners();
+
+    // Initialize new status
+    initialize();
+  }
+
+  /// Save status to device
+  Future<String?> saveStatus() async {
+    if (_isSaving) return null;
+
+    _isSaving = true;
+    notifyListeners();
+
+    try {
+      final savedPath = await _repository.saveStatus(_currentStatus);
+      return savedPath;
+    } catch (e) {
+      debugPrint('Error saving status: $e');
+      return null;
+    } finally {
+      _isSaving = false;
+      notifyListeners();
+    }
+  }
+
+  /// Share status
+  Future<void> shareStatus() async {
+    // TODO: Implement share functionality
+    debugPrint('Share status: ${_currentStatus.path}');
+  }
+
+  @override
+  void dispose() {
+    _videoController?.removeListener(_onVideoStateChanged);
+    _videoController?.dispose();
+    super.dispose();
+  }
+}
