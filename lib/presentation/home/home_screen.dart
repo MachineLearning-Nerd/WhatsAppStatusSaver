@@ -148,8 +148,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 return StatusGridItem(
                   status: status,
                   isDownloaded: controller.isStatusSaved(status),
-                  onTap: () {
-                    Navigator.pushNamed(
+                  onTap: () async {
+                    final result = await Navigator.pushNamed(
                       context,
                       AppRoutes.viewer,
                       arguments: {
@@ -158,6 +158,11 @@ class _HomeScreenState extends State<HomeScreen> {
                         'currentIndex': index,
                       },
                     );
+
+                    // Refresh download indicators if status was saved
+                    if (result != null && result is Map && result['saved'] == true) {
+                      controller.refreshDownloadIndicators();
+                    }
                   },
                   onLongPress: () => _showShareDialog(context, status),
                   onDownloadTap: () => _handleDownloadAction(controller, status),

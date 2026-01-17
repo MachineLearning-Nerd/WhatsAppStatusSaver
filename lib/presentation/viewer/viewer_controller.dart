@@ -114,18 +114,37 @@ class ViewerController extends ChangeNotifier {
   }
 
   /// Save status to device
-  Future<String?> saveStatus() async {
-    if (_isSaving) return null;
+  /// Returns Map with 'success' key and optional 'path'/'alreadySaved' keys
+  Future<Map<String, dynamic>> saveStatus() async {
+    if (_isSaving) return {'success': false};
 
     _isSaving = true;
     notifyListeners();
 
     try {
       final savedPath = await _repository.saveStatus(_currentStatus);
-      return savedPath;
+
+      if (savedPath == null) {
+        return {'success': false};
+      }
+
+      // Check if already saved (path starts with 'ALREADY_SAVED:')
+      if (savedPath.startsWith('ALREADY_SAVED:')) {
+        final actualPath = savedPath.substring(13); // Remove prefix
+        return {
+          'success': true,
+          'alreadySaved': true,
+          'path': actualPath,
+        };
+      }
+
+      return {
+        'success': true,
+        'path': savedPath,
+      };
     } catch (e) {
       debugPrint('Error saving status: $e');
-      return null;
+      return {'success': false};
     } finally {
       _isSaving = false;
       notifyListeners();

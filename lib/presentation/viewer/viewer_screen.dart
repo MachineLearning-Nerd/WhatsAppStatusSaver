@@ -20,6 +20,7 @@ class ViewerScreen extends StatefulWidget {
 
 class _ViewerScreenState extends State<ViewerScreen> {
   bool _isInitializing = false;
+  bool? _didSaveStatus;
 
   @override
   void initState() {
@@ -46,14 +47,22 @@ class _ViewerScreenState extends State<ViewerScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
+    return PopScope(
+      canPop: false, // Prevent default pop to handle system back button
+      onPopInvokedWithResult: (didPop, result) {
+        // Only handle if we're not already popped
+        if (didPop) return;
+        // Return result when popping - indicating whether status was saved
+        Navigator.pop(context, _didSaveStatus == true ? {'saved': true} : null);
+      },
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
         leading: IconButton(
           icon: const Icon(Icons.close, color: Colors.white),
-          onPressed: () => Navigator.pop(context),
+          onPressed: () => Navigator.pop(context, _didSaveStatus == true ? {'saved': true} : null),
         ),
         actions: [
           Consumer<ViewerController>(
@@ -98,6 +107,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
             ],
           );
         },
+      ),
       ),
     );
   }
@@ -174,11 +184,52 @@ class _ViewerScreenState extends State<ViewerScreen> {
   }
 
   Future<void> _saveStatus(BuildContext context, ViewerController controller) async {
-    final savedPath = await controller.saveStatus();
+    final result = await controller.saveStatus();
 
     if (!context.mounted) return;
 
-    if (savedPath == null) {
+    if (result['success'] == true) {
+      _didSaveStatus = true;
+      final savedPath = result['path'] as String;
+      final alreadySaved = result['alreadySaved'] == true;
+
+      if (alreadySaved) {
+        // File already saved - show existing path
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Already saved: ${path.basename(savedPath)}'),
+            backgroundColor: Colors.orange,
+            duration: const Duration(seconds: 5),
+            showCloseIcon: true,
+            action: SnackBarAction(
+              label: 'VIEW',
+              textColor: Colors.white,
+              onPressed: () {
+                OpenFile.open(savedPath);
+              },
+            ),
+          ),
+        );
+      } else {
+        // Successfully saved
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Saved to: ${path.basename(savedPath)}'),
+            backgroundColor: AppColors.successColor,
+            duration: const Duration(seconds: 4),
+            showCloseIcon: true,
+            action: SnackBarAction(
+              label: 'VIEW',
+              textColor: Colors.white,
+              onPressed: () {
+                // Open the saved file
+                OpenFile.open(savedPath);
+              },
+            ),
+          ),
+        );
+      }
+    } else {
       // Show detailed error message
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -186,42 +237,6 @@ class _ViewerScreenState extends State<ViewerScreen> {
           backgroundColor: AppColors.errorColor,
           duration: Duration(seconds: 4),
           showCloseIcon: true,
-        ),
-      );
-    } else if (savedPath.startsWith('ALREADY_SAVED:')) {
-      // File already saved - extract the existing path
-      final existingPath = savedPath.replaceFirst('ALREADY_SAVED:', '');
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Already saved: ${path.basename(existingPath)}'),
-          backgroundColor: Colors.orange,
-          duration: const Duration(seconds: 5),
-          showCloseIcon: true,
-          action: SnackBarAction(
-            label: 'VIEW',
-            textColor: Colors.white,
-            onPressed: () {
-              OpenFile.open(existingPath);
-            },
-          ),
-        ),
-      );
-    } else {
-      // Successfully saved
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Saved to: ${path.basename(savedPath)}'),
-          backgroundColor: AppColors.successColor,
-          duration: const Duration(seconds: 4),
-          showCloseIcon: true,
-          action: SnackBarAction(
-            label: 'VIEW',
-            textColor: Colors.white,
-            onPressed: () {
-              // Open the saved file
-              OpenFile.open(savedPath);
-            },
-          ),
         ),
       );
     }
