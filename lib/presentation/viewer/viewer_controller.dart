@@ -13,6 +13,8 @@ class ViewerController extends ChangeNotifier {
   bool _isInitialized = false;
   bool _isPlaying = false;
   bool _isSaving = false;
+  bool _isBuffering = false;
+  double _bufferingProgress = 0.0;
 
   ViewerController({
     required StatusItem currentStatus,
@@ -36,6 +38,12 @@ class ViewerController extends ChangeNotifier {
   /// Check if status is video
   bool get isVideo => _currentStatus.isVideo;
 
+  /// Check if video is buffering
+  bool get isBuffering => _isBuffering;
+
+  /// Get buffering progress (0.0 to 1.0)
+  double get bufferingProgress => _bufferingProgress;
+
   /// Initialize controller
   Future<void> initialize() async {
     if (_currentStatus.isVideo) {
@@ -46,14 +54,33 @@ class ViewerController extends ChangeNotifier {
     }
   }
 
-  /// Initialize video player
+  /// Initialize video player with non-blocking buffering
   Future<void> _initializeVideo() async {
     try {
+      _isBuffering = true;
+      _bufferingProgress = 0.0;
+      notifyListeners();
+
       _videoController = VideoPlayerController.file(
         File(_currentStatus.path),
       );
 
-      await _videoController!.initialize();
+      // Non-blocking initialization with progress updates
+      final initializationFuture = _videoController!.initialize();
+
+      // Show progress updates while initializing
+      const progressSteps = 10;
+      for (int i = 0; i < progressSteps; i++) {
+        await Future.delayed(const Duration(milliseconds: 100));
+        if (_isInitialized) break; // Early exit if initialized
+
+        _bufferingProgress = (i + 1) / progressSteps;
+        notifyListeners();
+      }
+
+      // Wait for actual initialization to complete
+      await initializationFuture;
+      _isBuffering = false;
       _isInitialized = true;
 
       // Add listener to track play state
@@ -66,6 +93,7 @@ class ViewerController extends ChangeNotifier {
       notifyListeners();
     } catch (e) {
       debugPrint('Error initializing video: $e');
+      _isBuffering = false;
       _isInitialized = true; // Still mark as initialized to show error
       notifyListeners();
     }
@@ -98,19 +126,30 @@ class ViewerController extends ChangeNotifier {
   void updateStatus(StatusItem newStatus) {
     if (_currentStatus == newStatus) return;
 
-    // Dispose old video controller
-    _videoController?.removeListener(_onVideoStateChanged);
-    _videoController?.dispose();
-    _videoController = null;
+    // Properly dispose old video controller to prevent memory leaks
+    _disposeVideoController();
 
     _currentStatus = newStatus;
     _isInitialized = false;
     _isPlaying = false;
+    _isBuffering = false;
+    _bufferingProgress = 0.0;
 
     notifyListeners();
 
     // Initialize new status
     initialize();
+  }
+
+  /// Properly dispose video controller
+  void _disposeVideoController() {
+    if (_videoController != null) {
+      _videoController!.removeListener(_onVideoStateChanged);
+      _videoController!.pause();
+      _videoController!.dispose();
+      _videoController = null;
+      debugPrint('✅ Video controller disposed');
+    }
   }
 
   /// Save status to device
@@ -159,8 +198,7 @@ class ViewerController extends ChangeNotifier {
 
   @override
   void dispose() {
-    _videoController?.removeListener(_onVideoStateChanged);
-    _videoController?.dispose();
+    _disposeVideoController();
     super.dispose();
   }
 }

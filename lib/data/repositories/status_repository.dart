@@ -9,17 +9,120 @@ import 'package:whatsapp_status_saver/data/models/status_item.dart';
 
 /// Repository for managing WhatsApp status files
 class StatusRepository {
-  /// Fetch all available WhatsApp statuses using MediaStore
-  ///
-  /// [directoryPath] - Optional direct path to WhatsApp status folder.
-  /// If provided, uses fast direct file I/O. If null, uses MediaStore scanning.
-  Future<List<StatusItem>> fetchWhatsAppStatuses({String? directoryPath}) async {
-    // If a specific directory path is provided, use direct file I/O (much faster)
-    if (directoryPath != null && directoryPath.isNotEmpty) {
-      return fetchStatusesFromDirectory(directoryPath);
+  /// Validate file content by checking magic numbers (file signatures)
+  /// This prevents files with spoofed extensions from being processed
+  Future<bool> _isValidFileContent(String filePath) async {
+    try {
+      final file = File(filePath);
+      if (!await file.exists()) return false;
+
+      // Read first 12 bytes for magic number validation
+      final stream = file.openRead(0, 12);
+      final bytes = await stream.first;
+
+      if (bytes.isEmpty) return false;
+
+      final extension = path.extension(filePath).toLowerCase();
+
+      // Validate image magic numbers
+      if (AppConstants.imageExtensions.contains(extension)) {
+        return _isValidImageMagicNumber(bytes);
+      }
+
+      // Validate video magic numbers
+      if (AppConstants.videoExtensions.contains(extension)) {
+        return _isValidVideoMagicNumber(bytes);
+      }
+
+      return false;
+    } catch (e) {
+      debugPrint('Error validating file content: $e');
+      return false;
+    }
+  }
+
+  /// Check if bytes match valid image magic numbers
+  bool _isValidImageMagicNumber(List<int> bytes) {
+    if (bytes.length < 4) return false;
+
+    // JPEG: FF D8 FF
+    if (bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF) {
+      debugPrint('✅ Valid JPEG magic number');
+      return true;
     }
 
-    // Otherwise fall back to MediaStore scanning (legacy method)
+    // PNG: 89 50 4E 47 (‡PNG)
+    if (bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47) {
+      debugPrint('✅ Valid PNG magic number');
+      return true;
+    }
+
+    // WebP: RIFF....WEBP
+    if (bytes.length >= 12 &&
+        bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46 && // "RIFF"
+        bytes[8] == 0x57 && bytes[9] == 0x45 && bytes[10] == 0x42 && bytes[11] == 0x50) { // "WEBP"
+      debugPrint('✅ Valid WebP magic number');
+      return true;
+    }
+
+    debugPrint('❌ Invalid image magic number');
+    return false;
+  }
+
+  /// Check if bytes match valid video magic numbers
+  bool _isValidVideoMagicNumber(List<int> bytes) {
+    if (bytes.length < 12) return false;
+
+    // MP4: Start with box structure (00 00 00 XX 66 74 79 70 = "ftyp")
+    // or (00 00 00 XX 6D 6F 6F 76 = "moov")
+    // The first 4 bytes are the box size, next 4 are the box type
+    if (bytes[4] == 0x66 && bytes[5] == 0x74 && bytes[6] == 0x79 && bytes[7] == 0x70) {
+      debugPrint('✅ Valid MP4 magic number (ftyp)');
+      return true;
+    }
+
+    if (bytes[4] == 0x6D && bytes[5] == 0x6F && bytes[6] == 0x6F && bytes[7] == 0x76) {
+      debugPrint('✅ Valid MP4 magic number (moov)');
+      return true;
+    }
+
+    // WebM: EBML header (1A 45 DF A3)
+    if (bytes[0] == 0x1A && bytes[1] == 0x45 && bytes[2] == 0xDF && bytes[3] == 0xA3) {
+      debugPrint('✅ Valid WebM magic number');
+      return true;
+    }
+
+    // GIF: GIF87a or GIF89a
+    if (bytes.length >= 6 &&
+        bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46 && // "GIF"
+        bytes[3] == 0x38 && // "8"
+        (bytes[4] == 0x37 || bytes[4] == 0x39) && // "7" or "9"
+        bytes[5] == 0x61) { // "a"
+      debugPrint('✅ Valid GIF magic number');
+      return true;
+    }
+
+    debugPrint('❌ Invalid video magic number');
+    return false;
+  }
+  /// Fetch all available WhatsApp statuses using MediaStore
+  ///
+  /// [directoryPath] - Optional path to WhatsApp status folder for filtering.
+  /// Extracts the package name path (e.g., "com.whatsapp.w4b/WhatsApp Business/Media/.Statuses")
+  /// and uses it to filter MediaStore results.
+  Future<List<StatusItem>> fetchWhatsAppStatuses({String? directoryPath}) async {
+    // Extract path filter from directoryPath if provided
+    // Example: /storage/emulated/0/Android/media/com.whatsapp.w4b/WhatsApp Business/Media/.Statuses
+    // Extracts: com.whatsapp.w4b/WhatsApp Business/Media/.Statuses
+    String? targetPath;
+    if (directoryPath != null && directoryPath.isNotEmpty) {
+      targetPath = _extractWhatsAppPathFilter(directoryPath);
+      if (targetPath != null) {
+        debugPrint('🎯 Extracted path filter: $targetPath');
+      }
+    }
+
+    // Use MediaStore API for all cases (direct file I/O doesn't work with granular permissions)
     try {
       debugPrint('🔍 Using MediaStore to fetch statuses...');
 
@@ -33,17 +136,13 @@ class StatusRepository {
 
       debugPrint('✅ MediaStore permission granted');
 
-      // Get the WhatsApp status directory path
-      final whatsappDirs = await _getWhatsAppStatusDirectories();
-      if (whatsappDirs.isEmpty) {
-        debugPrint('❌ WhatsApp status directory not found');
-        return [];
-      }
-
-      final targetDir = whatsappDirs.first.path;
-      debugPrint('📁 Target directory: $targetDir');
-
       final statuses = <StatusItem>[];
+
+      // Debug counters
+      var totalAssetsProcessed = 0;
+      var assetsPassedFilter = 0;
+      var assetsFailedFilter = 0;
+      var nullFileCount = 0;
 
       // Fetch images from MediaStore
       try {
@@ -61,14 +160,35 @@ class StatusRepository {
         debugPrint('🖼️  Found ${imagePaths.length} image collections');
 
         for (final collection in imagePaths) {
+          final assetCount = await collection.assetCountAsync;
+          debugPrint('📦 Collection: ${collection.name}');
+          debugPrint('   Asset count: $assetCount');
+          debugPrint('   Collection ID: ${collection.id}');
+
           final assets = await collection.getAssetListRange(
             start: 0,
-            end: await collection.assetCountAsync,
+            end: assetCount,
           );
 
+          debugPrint('   Retrieved ${assets.length} assets');
+
           for (final asset in assets) {
+            totalAssetsProcessed++;
             final file = await asset.file;
-            if (file != null && file.path.contains(targetDir)) {
+
+            // Log null files
+            if (file == null) {
+              nullFileCount++;
+              debugPrint('⚠️  Asset returned null file');
+              debugPrint('   Asset ID: ${asset.id}');
+              debugPrint('   Asset type: ${asset.type}');
+              continue;
+            }
+
+            debugPrint('📄 Processing asset: ${file.path}');
+
+            if (_isInWhatsAppDirectory(file.path, targetPath)) {
+              assetsPassedFilter++;
               try {
                 final statusItem = StatusItem.fromFile(file);
                 if (statusItem.isFileSizeValid) {
@@ -78,6 +198,8 @@ class StatusRepository {
               } catch (e) {
                 debugPrint('  ✗ Error: $e');
               }
+            } else {
+              assetsFailedFilter++;
             }
           }
         }
@@ -94,14 +216,35 @@ class StatusRepository {
         debugPrint('🎥 Found ${videoPaths.length} video collections');
 
         for (final collection in videoPaths) {
+          final assetCount = await collection.assetCountAsync;
+          debugPrint('📦 Collection: ${collection.name}');
+          debugPrint('   Asset count: $assetCount');
+          debugPrint('   Collection ID: ${collection.id}');
+
           final assets = await collection.getAssetListRange(
             start: 0,
-            end: await collection.assetCountAsync,
+            end: assetCount,
           );
 
+          debugPrint('   Retrieved ${assets.length} assets');
+
           for (final asset in assets) {
+            totalAssetsProcessed++;
             final file = await asset.file;
-            if (file != null && file.path.contains(targetDir)) {
+
+            // Log null files
+            if (file == null) {
+              nullFileCount++;
+              debugPrint('⚠️  Asset returned null file');
+              debugPrint('   Asset ID: ${asset.id}');
+              debugPrint('   Asset type: ${asset.type}');
+              continue;
+            }
+
+            debugPrint('📄 Processing asset: ${file.path}');
+
+            if (_isInWhatsAppDirectory(file.path, targetPath)) {
+              assetsPassedFilter++;
               try {
                 final statusItem = StatusItem.fromFile(file);
                 if (statusItem.isFileSizeValid) {
@@ -111,6 +254,8 @@ class StatusRepository {
               } catch (e) {
                 debugPrint('  ✗ Error: $e');
               }
+            } else {
+              assetsFailedFilter++;
             }
           }
         }
@@ -120,6 +265,16 @@ class StatusRepository {
 
       // Sort by creation date (newest first)
       statuses.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+      // Summary logging
+      debugPrint('');
+      debugPrint('📊 === MEDIASTORE DEBUG SUMMARY ===');
+      debugPrint('📊 Total assets processed: $totalAssetsProcessed');
+      debugPrint('📊 Assets passed filter: $assetsPassedFilter');
+      debugPrint('📊 Assets failed filter: $assetsFailedFilter');
+      debugPrint('📊 Null files encountered: $nullFileCount');
+      debugPrint('📊 Valid statuses loaded: ${statuses.length}');
+      debugPrint('=================================');
 
       debugPrint('🎉 Total statuses found via MediaStore: ${statuses.length}');
 
@@ -203,6 +358,13 @@ class StatusRepository {
     Directory? saveDir;
 
     try {
+      // Validate file content before saving (security check)
+      if (!await _isValidFileContent(status.path)) {
+        debugPrint('❌ File content validation failed for: ${status.path}');
+        debugPrint('   File may be corrupted or have a spoofed extension');
+        return null;
+      }
+
       saveDir = await _getSaveDirectory();
 
       if (saveDir == null) {
@@ -305,26 +467,18 @@ class StatusRepository {
 
       if (isVideo) {
         // Register video with MediaStore
-        final assetEntity = await PhotoManager.editor.saveVideo(
+        await PhotoManager.editor.saveVideo(
           File(filePath),
           title: title,
         );
-        if (assetEntity != null) {
-          debugPrint('✅ Video registered with MediaStore');
-        } else {
-          debugPrint('⚠️  Failed to register video with MediaStore (file may still work)');
-        }
+        debugPrint('✅ Video registered with MediaStore');
       } else {
         // Register image with MediaStore
-        final assetEntity = await PhotoManager.editor.saveImageWithPath(
+        await PhotoManager.editor.saveImageWithPath(
           filePath,
           title: title,
         );
-        if (assetEntity != null) {
-          debugPrint('✅ Image registered with MediaStore');
-        } else {
-          debugPrint('⚠️  Failed to register image with MediaStore (file may still work)');
-        }
+        debugPrint('✅ Image registered with MediaStore');
       }
     } catch (e) {
       debugPrint('⚠️  MediaStore registration failed: $e');
@@ -393,25 +547,147 @@ class StatusRepository {
     }
   }
 
+  /// Validate that a path is safe and doesn't contain directory traversal
+  bool _isPathSafe(String targetPath) {
+    if (targetPath.isEmpty) return false;
+
+    // Normalize the path to resolve any '..' or '.'
+    final normalized = path.normalize(targetPath);
+
+    // Check for path traversal attempts
+    if (normalized.contains('..')) {
+      debugPrint('❌ Path traversal detected: $targetPath');
+      return false;
+    }
+
+    // Define allowed storage roots
+    const validRoots = [
+      '/storage/emulated/0',
+      '/storage/self/primary',
+    ];
+
+    // Ensure path starts with a valid root
+    return validRoots.any((root) => normalized.startsWith(root));
+  }
+
+  /// Extract WhatsApp path filter from full directory path
+  /// Converts: /storage/emulated/0/Android/media/com.whatsapp.w4b/WhatsApp Business/Media/.Statuses
+  /// To: com.whatsapp.w4b/WhatsApp Business/Media/.Statuses
+  /// This is used to filter MediaStore results
+  String? _extractWhatsAppPathFilter(String directoryPath) {
+    try {
+      // Validate path is safe before extracting
+      if (!_isPathSafe(directoryPath)) {
+        debugPrint('❌ Unsafe path provided for filtering: $directoryPath');
+        return null;
+      }
+
+      // Extract path after "Android/media/" if present
+      if (directoryPath.contains('Android/media/')) {
+        final mediaIndex = directoryPath.indexOf('Android/media/');
+        final filterPath = directoryPath.substring(mediaIndex + 'Android/media/'.length);
+        debugPrint('✅ Extracted path filter: $filterPath');
+        return filterPath;
+      }
+
+      // If no Android/media path, check if it's a valid WhatsApp path
+      // and extract a reasonable filter
+      if (directoryPath.contains('.Statuses')) {
+        // Extract package name and status path
+        final parts = directoryPath.split('/');
+        final statusIndex = parts.indexWhere((part) => part.contains('.Statuses'));
+
+        if (statusIndex > 0) {
+          // Look for package name (com.whatsapp.*)
+          final packageIndex = parts.indexWhere((part) => part.startsWith('com.whatsapp'));
+
+          if (packageIndex > 0 && packageIndex < statusIndex) {
+            final filterPath = parts.sublist(packageIndex, statusIndex + 1).join('/');
+            debugPrint('✅ Extracted path filter: $filterPath');
+            return filterPath;
+          }
+        }
+      }
+
+      debugPrint('⚠️  Could not extract path filter from: $directoryPath');
+      return null;
+    } catch (e) {
+      debugPrint('❌ Error extracting path filter: $e');
+      return null;
+    }
+  }
+
+  /// Check if a file path is within the WhatsApp status directory
+  /// Uses the extracted filter to match files from MediaStore
+  ///
+  /// [filePath] - Full path to check (e.g., from MediaStore)
+  /// [targetPath] - Optional filter path (e.g., "com.whatsapp.w4b/WhatsApp Business/Media/.Statuses")
+  /// If null, accepts any .Statuses path
+  bool _isInWhatsAppDirectory(String filePath, String? targetPath) {
+    // Log every path being checked
+    debugPrint('🔍 Checking path: $filePath');
+    debugPrint('   Target: $targetPath');
+
+    // If no target path, accept any WhatsApp status
+    if (targetPath == null) {
+      final result = filePath.contains('.Statuses');
+      debugPrint('   Result (no target): $result');
+      return result;
+    }
+
+    // Check if the file path contains the target filter
+    // This matches files from the specific WhatsApp package
+    final isInPath = filePath.contains(targetPath);
+
+    // Also verify it's a status file
+    final isStatusFile = filePath.contains('.Statuses');
+    final result = isInPath && isStatusFile;
+
+    debugPrint('   isInPath: $isInPath');
+    debugPrint('   isStatusFile: $isStatusFile');
+    debugPrint('   Final result: $result');
+
+    return result;
+  }
+
   /// Get the actual device storage root path
   Future<String?> _getStorageRoot() async {
     try {
-      // Method 1: Use /storage/emulated/0 directly
-      final testPath = '/storage/emulated/0';
-      final testDir = Directory(testPath);
-      if (await testDir.exists()) {
-        return testPath;
-      }
-
-      // Method 2: Try parsing from external storage directory
+      // Use proper Android APIs instead of hardcoded paths
       final externalDir = await getExternalStorageDirectory();
       if (externalDir != null) {
+        debugPrint('🔍 External storage directory: ${externalDir.path}');
         // Path will be like: /storage/emulated/0/Android/data/com.package.name/files
         // We want: /storage/emulated/0
         final parts = externalDir.path.split('/');
-        // Reconstruct path up to "emulated/0"
-        if (parts.length >= 3) {
-          return '${parts[0]}/${parts[1]}/${parts[2]}';
+        debugPrint('🔍 Path parts: ${parts.take(6).join('/')}');
+
+        // Reconstruct path up to "emulated/0" (parts: '', 'storage', 'emulated', '0', ...)
+        if (parts.length >= 4) {
+          final storageRoot = '/${parts[1]}/${parts[2]}/${parts[3]}';
+          debugPrint('🔍 Constructed storage root: $storageRoot');
+
+          // Validate the constructed path
+          if (_isPathSafe(storageRoot)) {
+            return storageRoot;
+          } else {
+            debugPrint('❌ Unsafe storage root detected: $storageRoot');
+            return null;
+          }
+        }
+      }
+
+      // Fallback: Try common storage paths with validation
+      debugPrint('🔍 Trying fallback paths...');
+      const fallbackPaths = ['/storage/emulated/0', '/storage/self/primary'];
+      for (final testPath in fallbackPaths) {
+        debugPrint('🔍 Testing fallback: $testPath');
+        if (_isPathSafe(testPath)) {
+          final testDir = Directory(testPath);
+          if (await testDir.exists()) {
+            debugPrint('✅ Using fallback: $testPath');
+            return testPath;
+          }
         }
       }
 
@@ -423,15 +699,25 @@ class StatusRepository {
   }
 
   /// Get or create save directory for saved statuses
-  /// Uses direct path to public Pictures folder for better compatibility
+  /// Uses validated storage root for security
   Future<Directory?> _getSaveDirectory() async {
     try {
-      // Use direct external storage path instead of navigating from app directory
-      // This is more reliable than getExternalStorageDirectory().parent
-      final storageRoot = '/storage/emulated/0';
+      // Use validated storage root instead of hardcoded path
+      final storageRoot = await _getStorageRoot();
+      if (storageRoot == null) {
+        debugPrint('❌ Could not determine safe storage root');
+        return null;
+      }
 
       // Navigate to Pictures folder
-      final picturesDir = Directory(path.join(storageRoot, 'Pictures'));
+      final picturesPath = path.join(storageRoot, 'Pictures');
+      final picturesDir = Directory(picturesPath);
+
+      // Validate the Pictures path before using it
+      if (!_isPathSafe(picturesPath)) {
+        debugPrint('❌ Unsafe Pictures directory path: $picturesPath');
+        return null;
+      }
 
       // Create Pictures directory if it doesn't exist (should already exist)
       if (!await picturesDir.exists()) {
@@ -439,9 +725,15 @@ class StatusRepository {
       }
 
       // Create StatusSaver folder
-      final statusSaverDir = Directory(
-        path.join(picturesDir.path, AppConstants.statusSaverFolder),
-      );
+      final statusSaverPath = path.join(picturesDir.path, AppConstants.statusSaverFolder);
+
+      // Validate the StatusSaver path before using it
+      if (!_isPathSafe(statusSaverPath)) {
+        debugPrint('❌ Unsafe StatusSaver directory path: $statusSaverPath');
+        return null;
+      }
+
+      final statusSaverDir = Directory(statusSaverPath);
 
       // Create StatusSaver directory if it doesn't exist
       if (!await statusSaverDir.exists()) {

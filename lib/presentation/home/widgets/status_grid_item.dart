@@ -70,6 +70,20 @@ class StatusGridItem extends StatelessWidget {
       return Image.file(
         File(status.path),
         fit: BoxFit.cover,
+        // Enable caching with resize for better performance
+        cacheWidth: AppConstants.thumbnailSize,
+        cacheHeight: AppConstants.thumbnailSize,
+        // Smooth fade-in animation when image loads
+        frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+          if (frame == null) {
+            return _buildImagePlaceholder();
+          }
+          return AnimatedOpacity(
+            opacity: 1.0,
+            duration: AppConstants.fastAnimationDuration,
+            child: child,
+          );
+        },
         errorBuilder: (context, error, stackTrace) {
           return _buildErrorWidget();
         },
@@ -77,6 +91,22 @@ class StatusGridItem extends StatelessWidget {
     } else {
       return _buildVideoThumbnail();
     }
+  }
+
+  Widget _buildImagePlaceholder() {
+    return Container(
+      color: AppColors.whatsappDarkGrey,
+      child: const Center(
+        child: SizedBox(
+          width: 24,
+          height: 24,
+          child: CircularProgressIndicator(
+            color: AppColors.whatsappWhite,
+            strokeWidth: 2,
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _buildVideoThumbnail() {

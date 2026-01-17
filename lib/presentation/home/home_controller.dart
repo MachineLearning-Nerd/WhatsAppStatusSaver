@@ -1,5 +1,6 @@
+import 'dart:async';
+import 'dart:io';
 import 'package:flutter/foundation.dart';
-import 'package:permission_handler/permission_handler.dart';
 import 'package:whatsapp_status_saver/data/models/status_item.dart';
 import 'package:whatsapp_status_saver/data/repositories/status_repository.dart';
 import 'package:whatsapp_status_saver/data/services/permission_service.dart';
@@ -14,7 +15,7 @@ class HomeController extends ChangeNotifier {
   List<StatusItem> _statuses = [];
   bool _isLoading = false;
   String? _errorMessage;
-  bool _hasManageStoragePermission = false;
+  bool _hasStoragePermission = false;
   String? _selectedFolderPath;
   bool _hasFolderSelected = false;
 
@@ -22,6 +23,7 @@ class HomeController extends ChangeNotifier {
   // Key format: "filename filesize" to match saved statuses with original WhatsApp statuses
   Set<String> _savedStatusKeys = {};
   bool _isCheckingSavedStatuses = false;
+  Completer<void>? _cacheRefreshCompleter;
 
   /// Get list of statuses
   List<StatusItem> get statuses => _statuses;
@@ -32,11 +34,11 @@ class HomeController extends ChangeNotifier {
   /// Get error message
   String? get errorMessage => _errorMessage;
 
-  /// Check if app has permission (legacy - kept for compatibility)
-  bool get hasPermission => _hasManageStoragePermission;
+  /// Check if app has media storage permission
+  bool get hasPermission => _hasStoragePermission;
 
-  /// Check if app has MANAGE_EXTERNAL_STORAGE permission
-  bool get hasManageStoragePermission => _hasManageStoragePermission;
+  /// Check if app has storage permission
+  bool get hasStoragePermission => _hasStoragePermission;
 
   /// Check if list is empty
   bool get isEmpty => _statuses.isEmpty;
@@ -81,33 +83,63 @@ class HomeController extends ChangeNotifier {
       debugPrint('📁 Found saved folder: $_selectedFolderPath');
     }
 
-    await _checkManageStoragePermission();
-    if (_hasManageStoragePermission && _hasFolderSelected) {
+    await _checkStoragePermission();
+    if (_hasStoragePermission && _hasFolderSelected) {
       await loadStatuses();
     }
   }
 
-  /// Check and request MANAGE_EXTERNAL_STORAGE permission
-  Future<void> _checkManageStoragePermission() async {
-    _hasManageStoragePermission = await _permissionService.hasManageStoragePermission();
+  /// Check and request media storage permission
+  /// On Android 11+, requires MANAGE_EXTERNAL_STORAGE to access Android/media/ folder
+  Future<void> _checkStoragePermission() async {
+    if (!Platform.isAndroid) {
+      _hasStoragePermission = true;
+      notifyListeners();
+      return;
+    }
 
-    if (!_hasManageStoragePermission) {
-      final status = await _permissionService.requestManageStoragePermission();
-      _hasManageStoragePermission = status == PermissionStatus.granted;
+    // Check for MANAGE_EXTERNAL_STORAGE permission (required for Android/media access)
+    final hasManageStorage = await _permissionService.hasManageExternalStoragePermission();
+
+    if (hasManageStorage) {
+      debugPrint('✅ Has MANAGE_EXTERNAL_STORAGE permission');
+      _hasStoragePermission = true;
+      notifyListeners();
+      return;
+    }
+
+    // Request MANAGE_EXTERNAL_STORAGE permission
+    debugPrint('⚠️  MANAGE_EXTERNAL_STORAGE permission not granted');
+    debugPrint('📱 Requesting MANAGE_EXTERNAL_STORAGE permission...');
+    final granted = await _permissionService.requestManageExternalStoragePermission();
+    _hasStoragePermission = granted;
+
+    if (!granted) {
+      final isPermanentlyDenied = await _permissionService.isManageStoragePermanentlyDenied();
+      if (isPermanentlyDenied) {
+        debugPrint('❌ MANAGE_EXTERNAL_STORAGE permanently denied');
+        _errorMessage = '⚠️ All Files Access permission is required.\n\nPlease enable it in:\nSettings > Apps > WhatsApp Status Saver > Permissions > All Files Access';
+      }
     }
 
     notifyListeners();
   }
 
-  /// Request MANAGE_EXTERNAL_STORAGE permission explicitly
+  /// Request storage permission explicitly
+  Future<void> requestStoragePermission() async {
+    await _checkStoragePermission();
+  }
+
+  /// Legacy method - kept for compatibility
   Future<void> requestManageStoragePermission() async {
-    await _checkManageStoragePermission();
+    await _checkStoragePermission();
   }
 
   /// Load all WhatsApp statuses
+  /// Uses direct file I/O (fetchStatusesFromDirectory) which requires MANAGE_EXTERNAL_STORAGE
   Future<void> loadStatuses() async {
-    if (!_hasManageStoragePermission) {
-      _errorMessage = 'Manage storage permission not granted. Please grant All Files Access permission.';
+    if (!_hasStoragePermission) {
+      _errorMessage = '⚠️ All Files Access permission is required.\n\nPlease enable it in:\nSettings > Apps > WhatsApp Status Saver > Permissions > All Files Access';
       notifyListeners();
       return;
     }
@@ -125,9 +157,12 @@ class HomeController extends ChangeNotifier {
     notifyListeners();
 
     try {
-      // Use the saved folder path for direct file I/O
-      _statuses = await _repository.fetchWhatsAppStatuses(
-        directoryPath: _selectedFolderPath,
+      // Use direct file I/O instead of MediaStore
+      // This requires MANAGE_EXTERNAL_STORAGE permission but is much faster
+      // and can access Android/media/ folder which MediaStore cannot
+      debugPrint('📂 Loading statuses from directory: $_selectedFolderPath');
+      _statuses = await _repository.fetchStatusesFromDirectory(
+        _selectedFolderPath!,
       );
 
       if (_statuses.isEmpty) {
@@ -162,16 +197,30 @@ class HomeController extends ChangeNotifier {
     await requestManageStoragePermission();
   }
 
-  /// Refresh saved statuses cache
+  /// Refresh saved statuses cache with race condition protection
+  /// Multiple concurrent calls will wait for the existing refresh to complete
   Future<void> _refreshSavedStatusesCache() async {
-    if (_isCheckingSavedStatuses) return;
+    // If already refreshing, wait for the existing operation to complete
+    if (_isCheckingSavedStatuses) {
+      debugPrint('⏳ Cache refresh already in progress, waiting...');
+      await _cacheRefreshCompleter?.future;
+      return;
+    }
 
+    // Start a new refresh operation
     _isCheckingSavedStatuses = true;
+    _cacheRefreshCompleter = Completer<void>();
+
     try {
       final savedStatuses = await _repository.getSavedStatuses();
       _savedStatusKeys = savedStatuses.map((s) => _generateStatusKey(s)).toSet();
+      debugPrint('✅ Saved statuses cache refreshed: ${_savedStatusKeys.length} items');
+    } catch (e) {
+      debugPrint('❌ Error refreshing saved statuses cache: $e');
     } finally {
       _isCheckingSavedStatuses = false;
+      _cacheRefreshCompleter?.complete();
+      _cacheRefreshCompleter = null;
     }
   }
 
@@ -207,9 +256,9 @@ class HomeController extends ChangeNotifier {
       }
 
       // Save the folder path
-      final saved = await _storageService.saveFolderPath(folderPath);
-      if (!saved) {
-        debugPrint('❌ Failed to save folder path');
+      final result = await _storageService.saveFolderPath(folderPath);
+      if (!result.success) {
+        debugPrint('❌ Failed to save folder path: ${result.errorMessage}');
         return false;
       }
 
@@ -231,7 +280,11 @@ class HomeController extends ChangeNotifier {
 
   /// Clear the selected folder
   Future<void> clearFolderSelection() async {
-    await _storageService.clearPath();
+    final result = await _storageService.clearPath();
+    if (!result.success) {
+      debugPrint('⚠️  Warning: ${result.errorMessage}');
+    }
+
     _selectedFolderPath = null;
     _hasFolderSelected = false;
     _statuses = [];

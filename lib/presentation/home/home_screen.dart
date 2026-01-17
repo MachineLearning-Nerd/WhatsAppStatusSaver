@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:whatsapp_status_saver/core/constants/app_constants.dart';
 import 'package:whatsapp_status_saver/data/models/status_item.dart';
 import 'package:whatsapp_status_saver/presentation/home/home_controller.dart';
@@ -42,13 +43,13 @@ class _HomeScreenState extends State<HomeScreen> {
           },
         ),
         actions: [
-          // Permission button for MANAGE_EXTERNAL_STORAGE
+          // Permission button for all files access
           Consumer<HomeController>(
             builder: (context, controller, child) {
-              if (!controller.hasManageStoragePermission) {
+              if (!controller.hasStoragePermission) {
                 return IconButton(
                   icon: const Icon(Icons.security),
-                  onPressed: () => controller.requestManageStoragePermission(),
+                  onPressed: () => _showPermissionDialog(context, controller),
                   tooltip: 'Grant All Files Access',
                   color: Colors.orange,
                 );
@@ -59,7 +60,7 @@ class _HomeScreenState extends State<HomeScreen> {
           // Change folder button (only show when folder is selected)
           Consumer<HomeController>(
             builder: (context, controller, child) {
-              if (controller.hasFolderSelected && controller.hasManageStoragePermission) {
+              if (controller.hasFolderSelected && controller.hasStoragePermission) {
                 return IconButton(
                   icon: const Icon(Icons.folder_open),
                   onPressed: () => _selectWhatsAppFolder(controller),
@@ -94,21 +95,21 @@ class _HomeScreenState extends State<HomeScreen> {
               message: controller.errorMessage!,
               icon: Icons.error_outline,
               actionLabel: 'Grant Permission',
-              onActionPressed: controller.hasManageStoragePermission
+              onActionPressed: controller.hasStoragePermission
                   ? null
-                  : () => controller.requestManageStoragePermission(),
+                  : () => controller.requestStoragePermission(),
             );
           }
 
           // Show empty state
           if (controller.isEmpty) {
-            // Check if user needs to grant MANAGE_EXTERNAL_STORAGE permission
-            if (!controller.hasManageStoragePermission) {
+            // Check if user needs to grant All Files Access permission
+            if (!controller.hasStoragePermission) {
               return EmptyStateWidget(
-                message: '⚠️ Android 13+ requires "All Files Access" permission to read WhatsApp statuses.\n\nTap the button below to grant this permission.\n\nYou will be redirected to app settings where you need to enable "Allow access to manage all files".',
+                message: '⚠️ All Files Access permission is required.\n\nThis app needs to access WhatsApp status files stored in:\nAndroid/media/com.whatsapp.w4b/\n\nThis folder is not accessible with standard media permissions.',
                 icon: Icons.security,
                 actionLabel: 'Grant All Files Access',
-                onActionPressed: () => controller.requestManageStoragePermission(),
+                onActionPressed: () => _showPermissionDialog(context, controller),
               );
             }
 
@@ -136,6 +137,8 @@ class _HomeScreenState extends State<HomeScreen> {
             onRefresh: controller.refresh,
             child: GridView.builder(
               padding: const EdgeInsets.all(8),
+              // Preload offscreen items for smoother scrolling
+              cacheExtent: AppConstants.gridViewCacheExtent,
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: AppConstants.gridCrossAxisCount,
                 crossAxisSpacing: AppConstants.gridSpacing,
@@ -145,7 +148,9 @@ class _HomeScreenState extends State<HomeScreen> {
               itemCount: controller.statuses.length,
               itemBuilder: (context, index) {
                 final status = controller.statuses[index];
+                // Use ValueKey to prevent unnecessary rebuilds when data changes
                 return StatusGridItem(
+                  key: ValueKey(status.path),
                   status: status,
                   isDownloaded: controller.isStatusSaved(status),
                   onTap: () async {
@@ -175,7 +180,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  void _showShareDialog(BuildContext context, dynamic status) {
+  void _showShareDialog(BuildContext context, StatusItem status) {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
@@ -187,12 +192,21 @@ class _HomeScreenState extends State<HomeScreen> {
             child: const Text('Cancel'),
           ),
           ElevatedButton(
-            onPressed: () {
+            onPressed: () async {
               Navigator.pop(context);
-              // TODO: Implement share functionality
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Share feature coming soon!')),
-              );
+              final scaffoldMessenger = ScaffoldMessenger.of(context);
+              try {
+                await Share.shareXFiles(
+                  [XFile(status.path)],
+                  subject: 'WhatsApp Status',
+                );
+              } catch (e) {
+                if (mounted) {
+                  scaffoldMessenger.showSnackBar(
+                    SnackBar(content: Text('Error sharing: $e')),
+                  );
+                }
+              }
             },
             child: const Text('Share'),
           ),
@@ -275,5 +289,70 @@ class _HomeScreenState extends State<HomeScreen> {
         );
       }
     }
+  }
+
+  /// Show permission explanation dialog and request MANAGE_EXTERNAL_STORAGE permission
+  void _showPermissionDialog(BuildContext context, HomeController controller) {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: Row(
+          children: const [
+            Icon(Icons.security, color: Colors.orange),
+            SizedBox(width: 8),
+            Expanded(child: Text('All Files Access Required')),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: const [
+              Text(
+                'Why is this permission needed?',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+              ),
+              SizedBox(height: 8),
+              Text(
+                'This app needs "All Files Access" permission to read WhatsApp status files from:',
+              ),
+              SizedBox(height: 4),
+              Text(
+                'Android/media/com.whatsapp.w4b/',
+                style: TextStyle(fontFamily: 'monospace', fontSize: 12),
+              ),
+              SizedBox(height: 12),
+              Text(
+                'This folder is NOT indexed by Android\'s MediaStore, so standard media permissions cannot access it.',
+                style: TextStyle(fontSize: 13),
+              ),
+              SizedBox(height: 12),
+              Text(
+                '• The permission is ONLY used for accessing WhatsApp status files\n• Your personal data is safe\n• You can revoke this permission at any time',
+                style: TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              Navigator.pop(context);
+              await controller.requestStoragePermission();
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.orange,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Grant Permission'),
+          ),
+        ],
+      ),
+    );
   }
 }

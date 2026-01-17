@@ -34,6 +34,7 @@ class AppConstants {
   static const int gridCrossAxisCount = 2;
   static const double gridSpacing = 8.0;
   static const double gridAspectRatio = 1.0;
+  static const double gridViewCacheExtent = 500.0;
 
   // Animation Durations
   static const Duration defaultAnimationDuration = Duration(milliseconds: 300);
@@ -42,6 +43,16 @@ class AppConstants {
   // File Size Limits
   static const int maxFileSizeInMB = 50;
   static const int maxFileSizeInBytes = maxFileSizeInMB * 1024 * 1024;
+
+  // Cache Configuration
+  static const Duration imageCacheDuration = Duration(days: 7);
+  static const int maxCacheObjects = 100;
+  static const int thumbnailSize = 400;
+
+  // Video Configuration
+  static const Duration videoInitTimeout = Duration(seconds: 5);
+  static const int videoBufferChunks = 10;
+  static const Duration bufferUpdateInterval = Duration(milliseconds: 100);
 }
 
 /// WhatsApp-like color palette
