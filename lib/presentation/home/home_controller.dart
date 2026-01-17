@@ -18,6 +18,11 @@ class HomeController extends ChangeNotifier {
   String? _selectedFolderPath;
   bool _hasFolderSelected = false;
 
+  // Cached set of saved status keys for quick lookup
+  // Key format: "filename filesize" to match saved statuses with original WhatsApp statuses
+  Set<String> _savedStatusKeys = {};
+  bool _isCheckingSavedStatuses = false;
+
   /// Get list of statuses
   List<StatusItem> get statuses => _statuses;
 
@@ -47,6 +52,23 @@ class HomeController extends ChangeNotifier {
     if (_selectedFolderPath == null) return null;
     final parts = _selectedFolderPath!.split('/');
     return parts.isNotEmpty ? parts.last : null;
+  }
+
+  /// Get set of saved status paths
+  Set<String> get savedStatusPaths => _savedStatusKeys;
+
+  /// Generate a unique key for a status item based on filename and file size
+  /// This allows matching between original WhatsApp statuses and saved copies
+  String _generateStatusKey(StatusItem status) {
+    // Remove timestamp suffix from filename for matching (e.g., "IMG_1234567890.jpg" -> "IMG.jpg")
+    final baseFileName = status.fileName.replaceAll(RegExp(r'_\d{10,13}\.'), '.');
+    return '${baseFileName}_${status.fileSize}';
+  }
+
+  /// Check if a specific status is saved
+  bool isStatusSaved(StatusItem status) {
+    final key = _generateStatusKey(status);
+    return _savedStatusKeys.contains(key);
   }
 
   /// Initialize and load statuses
@@ -111,6 +133,9 @@ class HomeController extends ChangeNotifier {
       if (_statuses.isEmpty) {
         _errorMessage = 'No statuses found. Make sure WhatsApp has statuses.';
       }
+
+      // Refresh saved statuses cache
+      await _refreshSavedStatusesCache();
     } catch (e) {
       _errorMessage = 'Error loading statuses: $e';
       debugPrint('Error loading statuses: $e');
@@ -125,15 +150,41 @@ class HomeController extends ChangeNotifier {
     await loadStatuses();
   }
 
+  /// Refresh only the download indicators cache
+  /// Does NOT re-fetch WhatsApp statuses - much faster than full refresh
+  Future<void> refreshDownloadIndicators() async {
+    await _refreshSavedStatusesCache();
+    notifyListeners();
+  }
+
   /// Request permissions again (legacy method - kept for compatibility)
   Future<void> requestPermissions() async {
     await requestManageStoragePermission();
+  }
+
+  /// Refresh saved statuses cache
+  Future<void> _refreshSavedStatusesCache() async {
+    if (_isCheckingSavedStatuses) return;
+
+    _isCheckingSavedStatuses = true;
+    try {
+      final savedStatuses = await _repository.getSavedStatuses();
+      _savedStatusKeys = savedStatuses.map((s) => _generateStatusKey(s)).toSet();
+    } finally {
+      _isCheckingSavedStatuses = false;
+    }
   }
 
   /// Save status to device
   Future<String?> saveStatus(StatusItem status) async {
     try {
       final savedPath = await _repository.saveStatus(status);
+
+      // Refresh download indicators after saving (lightweight - no full reload)
+      if (savedPath != null) {
+        await refreshDownloadIndicators();
+      }
+
       return savedPath;
     } catch (e) {
       debugPrint('Error saving status: $e');

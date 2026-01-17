@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:whatsapp_status_saver/core/constants/app_constants.dart';
+import 'package:whatsapp_status_saver/data/models/status_item.dart';
 import 'package:whatsapp_status_saver/presentation/home/home_controller.dart';
 import 'package:whatsapp_status_saver/presentation/home/widgets/empty_state_widget.dart';
 import 'package:whatsapp_status_saver/presentation/home/widgets/status_grid_item.dart';
@@ -146,6 +147,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 final status = controller.statuses[index];
                 return StatusGridItem(
                   status: status,
+                  isDownloaded: controller.isStatusSaved(status),
                   onTap: () {
                     Navigator.pushNamed(
                       context,
@@ -158,6 +160,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     );
                   },
                   onLongPress: () => _showShareDialog(context, status),
+                  onDownloadTap: () => _handleDownloadAction(controller, status),
                 );
               },
             ),
@@ -245,6 +248,25 @@ class _HomeScreenState extends State<HomeScreen> {
             content: Text('❌ Error: $e'),
             backgroundColor: AppColors.errorColor,
           ),
+        );
+      }
+    }
+  }
+
+  Future<void> _handleDownloadAction(HomeController controller, StatusItem status) async {
+    if (controller.isStatusSaved(status)) {
+      // Show already downloaded message
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Status already downloaded')),
+        );
+      }
+    } else {
+      // Download the status
+      final result = await controller.saveStatus(status);
+      if (result != null && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Status downloaded successfully')),
         );
       }
     }

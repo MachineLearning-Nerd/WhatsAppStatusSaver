@@ -509,4 +509,14 @@ class StatusRepository {
       return [];
     }
   }
+
+  /// Check if a status has already been saved
+  /// Returns true if a matching file exists in the save directory
+  Future<bool> isStatusSaved(StatusItem status) async {
+    final saveDir = await _getSaveDirectory();
+    if (saveDir == null) return false;
+
+    final existingPath = await _isAlreadySaved(status, saveDir);
+    return existingPath != null;
+  }
 }

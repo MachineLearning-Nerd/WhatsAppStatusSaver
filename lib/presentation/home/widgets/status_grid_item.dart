@@ -9,12 +9,16 @@ class StatusGridItem extends StatelessWidget {
   final StatusItem status;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
+  final bool isDownloaded;
+  final VoidCallback? onDownloadTap;
 
   const StatusGridItem({
     super.key,
     required this.status,
     required this.onTap,
     required this.onLongPress,
+    this.isDownloaded = false,
+    this.onDownloadTap,
   });
 
   @override
@@ -48,6 +52,13 @@ class StatusGridItem extends StatelessWidget {
                   ),
                 ),
               ),
+
+            // Download indicator in bottom-left corner
+            Positioned(
+              bottom: 8,
+              left: 8,
+              child: _buildDownloadIndicator(),
+            ),
           ],
         ),
       ),
@@ -109,6 +120,26 @@ class StatusGridItem extends StatelessWidget {
         child: Icon(
           Icons.error_outline,
           color: AppColors.whatsappWhite,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDownloadIndicator() {
+    return GestureDetector(
+      onTap: onDownloadTap,
+      child: Container(
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: isDownloaded
+              ? AppColors.whatsappGreen.withValues(alpha: 0.9)
+              : AppColors.overlayDark,
+          shape: BoxShape.circle,
+        ),
+        child: Icon(
+          isDownloaded ? Icons.download_done : Icons.download,
+          color: AppColors.whatsappWhite,
+          size: 20,
         ),
       ),
     );
