@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:whatsapp_status_saver/core/constants/app_constants.dart';
 import 'package:whatsapp_status_saver/data/models/status_item.dart';
+import 'package:whatsapp_status_saver/presentation/home/widgets/video_thumbnail_widget.dart';
 
 /// Widget for displaying a single status item in grid
 class StatusGridItem extends StatelessWidget {
@@ -68,13 +69,34 @@ class StatusGridItem extends StatelessWidget {
   }
 
   Widget _buildVideoThumbnail() {
+    return VideoThumbnailWidget(
+      videoPath: status.path,
+      fit: BoxFit.cover,
+      placeholder: _buildVideoPlaceholder(),
+      errorWidget: _buildVideoErrorWidget(),
+    );
+  }
+
+  Widget _buildVideoPlaceholder() {
+    return Container(
+      color: AppColors.whatsappDarkGrey,
+      child: const Center(
+        child: CircularProgressIndicator(
+          color: AppColors.whatsappWhite,
+          strokeWidth: 2,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildVideoErrorWidget() {
     return Container(
       color: AppColors.whatsappDarkGrey,
       child: const Center(
         child: Icon(
           Icons.videocam,
-          color: AppColors.whatsappWhite,
-          size: 48,
+          color: AppColors.whatsappGrey,
+          size: 32,
         ),
       ),
     );
