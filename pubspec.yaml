@@ -57,6 +57,7 @@ dependencies:
   # Utils
   intl: ^0.19.0
   open_file: ^3.5.3
+  media_scanner: ^2.2.0  # Reliable media scanning for gallery
 
   # Media access via MediaStore
   photo_manager: ^3.0.0
@@ -78,8 +79,36 @@ dev_dependencies:
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
 
+  # Icon generation
+  flutter_launcher_icons: ^0.14.1
+
+  # Splash screen generation
+  flutter_native_splash: ^2.4.1
+
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
+
+# Icon generation configuration
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/icon/app_icon.png"
+  adaptive_icon_background: "#25D366"
+  adaptive_icon_foreground: "assets/icon/app_icon_adaptive.png"
+  remove_alpha_ios: true
+
+# Splash screen generation configuration
+flutter_native_splash:
+  color: "#25D366"
+  color_dark: "#075E54"
+  image: "assets/splash/splash_logo.png"
+  fullscreen: true
+  android: true
+  ios: true
+  android_12:
+    image: "assets/splash/splash_logo.png"
+    color: "#25D366"
+    icon_background_color: "#25D366"
 
 # The following section is specific to Flutter packages.
 flutter:
@@ -88,6 +117,10 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+
+  assets:
+    - assets/icon/
+    - assets/splash/
 
   # To add assets to your application, add an assets section, like this:
   # assets:

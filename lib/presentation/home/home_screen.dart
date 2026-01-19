@@ -31,16 +31,9 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Consumer<HomeController>(
-          builder: (context, controller, child) {
-            final folderName = controller.folderName;
-            return Text(
-              folderName != null
-                  ? '${AppConstants.appName} - $folderName'
-                  : AppConstants.appName,
-              overflow: TextOverflow.ellipsis,
-            );
-          },
+        title: const Text(
+          AppConstants.appName,
+          overflow: TextOverflow.ellipsis,
         ),
         actions: [
           // Permission button for all files access

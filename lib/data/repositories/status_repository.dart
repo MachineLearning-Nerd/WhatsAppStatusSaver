@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as path;
 import 'package:photo_manager/photo_manager.dart';
+import 'package:media_scanner/media_scanner.dart';
 import 'package:whatsapp_status_saver/core/constants/app_constants.dart';
 import 'package:whatsapp_status_saver/core/utils/file_utils.dart';
 import 'package:whatsapp_status_saver/data/models/status_item.dart';
@@ -365,7 +366,8 @@ class StatusRepository {
         return null;
       }
 
-      saveDir = await _getSaveDirectory();
+      // Get appropriate save directory based on media type
+      saveDir = await _getSaveDirectory(isVideo: status.isVideo);
 
       if (saveDir == null) {
         debugPrint('❌ Could not create save directory');
@@ -412,25 +414,42 @@ class StatusRepository {
 
       final sourceSize = await sourceFile.length();
 
-      // List all files in save directory
-      final entities = await saveDir.list().toList();
+      // For videos, also check the Movies/StatusSaver directory
+      List<Directory> directoriesToCheck = [saveDir];
+      if (status.isVideo) {
+        final videoDir = await _getSaveDirectory(isVideo: true);
+        if (videoDir != null && videoDir.path != saveDir.path) {
+          directoriesToCheck.add(videoDir);
+        }
+      }
 
-      for (final entity in entities) {
-        if (entity is! File) continue;
+      for (final dir in directoriesToCheck) {
+        final entities = await dir.list().toList();
 
-        final existingFile = entity;
-        final existingFileName = path.basename(existingFile.path);
+        for (final entity in entities) {
+          if (entity is! File) continue;
 
-        // Check 1: Same base filename (ignoring timestamp suffix)
-        // Both "IMG.jpg" and "IMG_1234567890.jpg" will match
-        if (_isSameBaseFile(status.fileName, existingFileName)) {
-          // Check 2: Verify file size to confirm it's the same content
-          final existingSize = await existingFile.length();
-          if (sourceSize == existingSize) {
-            debugPrint('🔍 Found duplicate: $existingFileName (size: $sourceSize bytes)');
-            return existingFile.path;
-          } else {
-            debugPrint('⚠️  Same filename but different size: $existingFileName');
+          final existingFile = entity;
+          final existingFileName = path.basename(existingFile.path);
+
+          // Check 1: Same base filename (ignoring timestamp suffix)
+          // Both "IMG.jpg" and "IMG_1234567890.jpg" will match
+          if (_isSameBaseFile(status.fileName, existingFileName)) {
+            // Check 2: Verify file size to confirm it's the same content
+            final existingSize = await existingFile.length();
+            if (sourceSize == existingSize) {
+              // CRITICAL: Verify file actually exists before returning path
+              // This prevents returning stale paths from moved/deleted files
+              if (await existingFile.exists()) {
+                debugPrint('🔍 Found duplicate: $existingFileName (size: $sourceSize bytes)');
+                debugPrint('   Path: ${existingFile.path}');
+                return existingFile.path;
+              } else {
+                debugPrint('⚠️  Duplicate file exists in listing but not on disk: ${existingFile.path}');
+              }
+            } else {
+              debugPrint('⚠️  Same filename but different size: $existingFileName');
+            }
           }
         }
       }
@@ -460,30 +479,44 @@ class StatusRepository {
 
   /// Register saved file with MediaStore so it appears in gallery apps
   Future<void> _registerWithMediaStore(String filePath, bool isVideo) async {
-    try {
-      // Use photo_manager to register the file with MediaStore
-      // This ensures the file appears in gallery apps immediately
-      final title = path.basename(filePath);
+    // Try MediaScanner first (more reliable, no duplicates)
+    final scanned = await _scanFileWithRetry(filePath, maxRetries: 3);
 
-      if (isVideo) {
-        // Register video with MediaStore
-        await PhotoManager.editor.saveVideo(
-          File(filePath),
-          title: title,
-        );
-        debugPrint('✅ Video registered with MediaStore');
-      } else {
-        // Register image with MediaStore
-        await PhotoManager.editor.saveImageWithPath(
-          filePath,
-          title: title,
-        );
-        debugPrint('✅ Image registered with MediaStore');
-      }
-    } catch (e) {
-      debugPrint('⚠️  MediaStore registration failed: $e');
-      debugPrint('   File was saved but may not appear in gallery immediately');
+    if (scanned) {
+      debugPrint('✅ File scanned with MediaScanner: $filePath');
+      return;
     }
+
+    // Fallback to PhotoManager if MediaScanner fails
+    debugPrint('⚠️ MediaScanner failed, trying PhotoManager fallback');
+    try {
+      final title = path.basename(filePath);
+      if (isVideo) {
+        await PhotoManager.editor.saveVideo(File(filePath), title: title);
+      } else {
+        await PhotoManager.editor.saveImageWithPath(filePath, title: title);
+      }
+      debugPrint('✅ File registered with PhotoManager fallback');
+    } catch (e) {
+      debugPrint('❌ All MediaStore registration methods failed: $e');
+      debugPrint('⚠️ File saved but may not appear in gallery');
+    }
+  }
+
+  /// Scan file with MediaScanner and retry mechanism
+  Future<bool> _scanFileWithRetry(String filePath, {int maxRetries = 3}) async {
+    for (int attempt = 1; attempt <= maxRetries; attempt++) {
+      try {
+        await MediaScanner.loadMedia(path: filePath);
+        return true;
+      } catch (e) {
+        debugPrint('⚠️ MediaScanner scan failed (attempt $attempt/$maxRetries): $e');
+        if (attempt < maxRetries) {
+          await Future.delayed(const Duration(milliseconds: 500));
+        }
+      }
+    }
+    return false;
   }
 
   /// Get all possible WhatsApp status directories
@@ -700,7 +733,8 @@ class StatusRepository {
 
   /// Get or create save directory for saved statuses
   /// Uses validated storage root for security
-  Future<Directory?> _getSaveDirectory() async {
+  /// [isVideo] - If true, saves to Movies folder, otherwise Pictures folder
+  Future<Directory?> _getSaveDirectory({bool isVideo = false}) async {
     try {
       // Use validated storage root instead of hardcoded path
       final storageRoot = await _getStorageRoot();
@@ -709,39 +743,65 @@ class StatusRepository {
         return null;
       }
 
-      // Navigate to Pictures folder
-      final picturesPath = path.join(storageRoot, 'Pictures');
-      final picturesDir = Directory(picturesPath);
+      if (isVideo) {
+        // Videos go to Movies folder (Android's standard for videos)
+        final moviesPath = path.join(storageRoot, 'Movies');
+        final moviesDir = Directory(moviesPath);
 
-      // Validate the Pictures path before using it
-      if (!_isPathSafe(picturesPath)) {
-        debugPrint('❌ Unsafe Pictures directory path: $picturesPath');
-        return null;
+        if (!_isPathSafe(moviesPath)) {
+          debugPrint('❌ Unsafe Movies directory path: $moviesPath');
+          return null;
+        }
+
+        if (!await moviesDir.exists()) {
+          await moviesDir.create(recursive: true);
+        }
+
+        // Create StatusSaver folder inside Movies
+        final statusSaverPath = path.join(moviesDir.path, AppConstants.statusSaverFolder);
+
+        if (!_isPathSafe(statusSaverPath)) {
+          debugPrint('❌ Unsafe StatusSaver directory path: $statusSaverPath');
+          return null;
+        }
+
+        final statusSaverDir = Directory(statusSaverPath);
+        if (!await statusSaverDir.exists()) {
+          await statusSaverDir.create(recursive: true);
+        }
+
+        debugPrint('Save directory (video): ${statusSaverDir.path}');
+        return statusSaverDir;
+      } else {
+        // Images go to Pictures folder (Android's standard for images)
+        final picturesPath = path.join(storageRoot, 'Pictures');
+        final picturesDir = Directory(picturesPath);
+
+        if (!_isPathSafe(picturesPath)) {
+          debugPrint('❌ Unsafe Pictures directory path: $picturesPath');
+          return null;
+        }
+
+        if (!await picturesDir.exists()) {
+          await picturesDir.create(recursive: true);
+        }
+
+        // Create StatusSaver folder inside Pictures
+        final statusSaverPath = path.join(picturesDir.path, AppConstants.statusSaverFolder);
+
+        if (!_isPathSafe(statusSaverPath)) {
+          debugPrint('❌ Unsafe StatusSaver directory path: $statusSaverPath');
+          return null;
+        }
+
+        final statusSaverDir = Directory(statusSaverPath);
+        if (!await statusSaverDir.exists()) {
+          await statusSaverDir.create(recursive: true);
+        }
+
+        debugPrint('Save directory (image): ${statusSaverDir.path}');
+        return statusSaverDir;
       }
-
-      // Create Pictures directory if it doesn't exist (should already exist)
-      if (!await picturesDir.exists()) {
-        await picturesDir.create(recursive: true);
-      }
-
-      // Create StatusSaver folder
-      final statusSaverPath = path.join(picturesDir.path, AppConstants.statusSaverFolder);
-
-      // Validate the StatusSaver path before using it
-      if (!_isPathSafe(statusSaverPath)) {
-        debugPrint('❌ Unsafe StatusSaver directory path: $statusSaverPath');
-        return null;
-      }
-
-      final statusSaverDir = Directory(statusSaverPath);
-
-      // Create StatusSaver directory if it doesn't exist
-      if (!await statusSaverDir.exists()) {
-        await statusSaverDir.create(recursive: true);
-      }
-
-      debugPrint('Save directory: ${statusSaverDir.path}');
-      return statusSaverDir;
     } catch (e) {
       debugPrint('Error getting save directory: $e');
       return null;
@@ -769,25 +829,41 @@ class StatusRepository {
     }
   }
 
-  /// Get all saved statuses from StatusSaver folder
+  /// Get all saved statuses from StatusSaver folders
+  /// Checks both Pictures/StatusSaver (images) and Movies/StatusSaver (videos)
   Future<List<StatusItem>> getSavedStatuses() async {
     try {
-      final saveDir = await _getSaveDirectory();
+      final imageDir = await _getSaveDirectory(isVideo: false);
+      final videoDir = await _getSaveDirectory(isVideo: true);
 
-      if (saveDir == null || !(await saveDir.exists())) {
-        return [];
-      }
-
-      final files = await saveDir.list().toList();
       final savedStatuses = <StatusItem>[];
 
-      for (final file in files) {
-        if (file is File && FileUtils.isSupportedFile(file.path)) {
-          try {
-            final statusItem = StatusItem.fromFile(file);
-            savedStatuses.add(statusItem);
-          } catch (e) {
-            debugPrint('Error creating saved status item: $e');
+      // Fetch images from Pictures/StatusSaver
+      if (imageDir != null && await imageDir.exists()) {
+        final files = await imageDir.list().toList();
+        for (final file in files) {
+          if (file is File && FileUtils.isSupportedFile(file.path)) {
+            try {
+              final statusItem = StatusItem.fromFile(file);
+              savedStatuses.add(statusItem);
+            } catch (e) {
+              debugPrint('Error creating saved status item: $e');
+            }
+          }
+        }
+      }
+
+      // Fetch videos from Movies/StatusSaver
+      if (videoDir != null && await videoDir.exists()) {
+        final files = await videoDir.list().toList();
+        for (final file in files) {
+          if (file is File && FileUtils.isSupportedFile(file.path)) {
+            try {
+              final statusItem = StatusItem.fromFile(file);
+              savedStatuses.add(statusItem);
+            } catch (e) {
+              debugPrint('Error creating saved status item: $e');
+            }
           }
         }
       }
@@ -805,7 +881,8 @@ class StatusRepository {
   /// Check if a status has already been saved
   /// Returns true if a matching file exists in the save directory
   Future<bool> isStatusSaved(StatusItem status) async {
-    final saveDir = await _getSaveDirectory();
+    // Check the appropriate directory based on media type
+    final saveDir = await _getSaveDirectory(isVideo: status.isVideo);
     if (saveDir == null) return false;
 
     final existingPath = await _isAlreadySaved(status, saveDir);

@@ -4,16 +4,16 @@ import 'package:whatsapp_status_saver/routes/app_routes.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const WhatsAppStatusSaver());
+  runApp(const StatusSaverApp());
 }
 
-class WhatsAppStatusSaver extends StatelessWidget {
-  const WhatsAppStatusSaver({super.key});
+class StatusSaverApp extends StatelessWidget {
+  const StatusSaverApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'WhatsApp Status Saver',
+      title: 'Status Saver',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,

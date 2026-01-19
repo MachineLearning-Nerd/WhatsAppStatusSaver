@@ -12,9 +12,9 @@ import 'package:whatsapp_status_saver/main.dart';
 void main() {
   testWidgets('App starts correctly', (WidgetTester tester) async {
     // Build our app and trigger a frame.
-    await tester.pumpWidget(const WhatsAppStatusSaver());
+    await tester.pumpWidget(const StatusSaverApp());
 
     // Verify that app title is present
-    expect(find.text('WhatsApp Status Saver'), findsOneWidget);
+    expect(find.text('Status Saver'), findsOneWidget);
   });
 }

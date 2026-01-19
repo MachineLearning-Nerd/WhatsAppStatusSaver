@@ -169,7 +169,14 @@ class ViewerController extends ChangeNotifier {
 
       // Check if already saved (path starts with 'ALREADY_SAVED:')
       if (savedPath.startsWith('ALREADY_SAVED:')) {
-        final actualPath = savedPath.substring(13); // Remove prefix
+        final actualPath = savedPath.substring(13) // Remove prefix
+            .replaceFirst(RegExp(r'^:+'), ''); // Remove any leading colons
+
+        // Debug logging to trace path values
+        debugPrint('🔍 savedPath (raw): "$savedPath"');
+        debugPrint('🔍 actualPath (after substring): "$actualPath"');
+        debugPrint('🔍 actualPath.length: ${actualPath.length}');
+
         return {
           'success': true,
           'alreadySaved': true,

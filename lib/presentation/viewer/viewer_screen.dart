@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:open_file/open_file.dart';
 import 'package:path/path.dart' as path;
@@ -204,8 +205,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
             action: SnackBarAction(
               label: 'VIEW',
               textColor: Colors.white,
-              onPressed: () {
-                OpenFile.open(savedPath);
+              onPressed: () async {
+                await _validateAndOpenFile(savedPath, context);
               },
             ),
           ),
@@ -221,9 +222,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
             action: SnackBarAction(
               label: 'VIEW',
               textColor: Colors.white,
-              onPressed: () {
-                // Open the saved file
-                OpenFile.open(savedPath);
+              onPressed: () async {
+                await _validateAndOpenFile(savedPath, context);
               },
             ),
           ),
@@ -239,6 +239,109 @@ class _ViewerScreenState extends State<ViewerScreen> {
           showCloseIcon: true,
         ),
       );
+    }
+  }
+
+  /// Validate file before attempting to open
+  Future<bool> _validateAndOpenFile(String filePath, BuildContext context) async {
+    // Remove any leading colons that may appear in paths
+    final sanitizedPath = filePath.replaceFirst(RegExp(r'^:+'), '');
+
+    // Debug logging to trace path sanitization
+    debugPrint('🔍 _validateAndOpenFile - original: "$filePath"');
+    debugPrint('🔍 _validateAndOpenFile - sanitized: "$sanitizedPath"');
+
+    // Check if file exists
+    final file = File(sanitizedPath);
+    if (!await file.exists()) {
+      debugPrint('❌ File not found: $sanitizedPath (original: $filePath)');
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('File not found. It may have been moved or deleted.'),
+            backgroundColor: Colors.orange,
+            duration: Duration(seconds: 3),
+          ),
+        );
+      }
+      return false;
+    }
+
+    // Validate file type
+    final extension = path.extension(sanitizedPath).toLowerCase();
+    final supportedImageTypes = ['.jpg', '.jpeg', '.png', '.webp', '.gif'];
+    final supportedVideoTypes = ['.mp4', '.webm', '.mkv'];
+
+    if (!supportedImageTypes.contains(extension) && !supportedVideoTypes.contains(extension)) {
+      debugPrint('❌ Unsupported file type: $extension');
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Unsupported file type: $extension'),
+            backgroundColor: Colors.orange,
+            duration: const Duration(seconds: 3),
+          ),
+        );
+      }
+      return false;
+    }
+
+    // Attempt to open file
+    try {
+      final result = await OpenFile.open(sanitizedPath);
+
+      if (result.type == ResultType.done) {
+        debugPrint('✅ File opened successfully: $sanitizedPath');
+        return true;
+      } else if (result.type == ResultType.noAppToOpen) {
+        debugPrint('❌ No app found to open: $sanitizedPath');
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('No app found to open this file type.'),
+              backgroundColor: Colors.orange,
+              duration: Duration(seconds: 3),
+            ),
+          );
+        }
+        return false;
+      } else if (result.type == ResultType.fileNotFound) {
+        debugPrint('❌ File not found when opening: $sanitizedPath');
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('File not found.'),
+              backgroundColor: Colors.orange,
+              duration: Duration(seconds: 3),
+            ),
+          );
+        }
+        return false;
+      } else {
+        debugPrint('❌ Failed to open file: ${result.message}');
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Failed to open file: ${result.message}'),
+              backgroundColor: Colors.red,
+              duration: const Duration(seconds: 3),
+            ),
+          );
+        }
+        return false;
+      }
+    } catch (e) {
+      debugPrint('❌ Error opening file: $e');
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error opening file: $e'),
+            backgroundColor: Colors.red,
+            duration: const Duration(seconds: 3),
+          ),
+        );
+      }
+      return false;
     }
   }
 

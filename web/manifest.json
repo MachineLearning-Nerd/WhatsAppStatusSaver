@@ -1,11 +1,11 @@
 {
-    "name": "whatsapp_status_saver",
-    "short_name": "whatsapp_status_saver",
+    "name": "Status Saver",
+    "short_name": "Status Saver",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#25D366",
+    "theme_color": "#25D366",
+    "description": "Save and share WhatsApp statuses easily",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

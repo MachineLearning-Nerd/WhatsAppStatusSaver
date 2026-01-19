@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 
-/// App-wide constants for WhatsApp Status Saver
+/// App-wide constants for Status Saver
 class AppConstants {
   // App Info
-  static const String appName = 'WhatsApp Status Saver';
+  static const String appName = 'Status Saver';
   static const String appVersion = '1.0.0';
 
   // WhatsApp Status Directory Paths
